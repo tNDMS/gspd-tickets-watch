@@ -1,5 +1,6 @@
 {
   "offset": null,
   "notify_enabled": true,
-  "notified_date": null
+  "last_free": 0,
+  "last_notify_at": 0
 }

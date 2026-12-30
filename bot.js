@@ -8,8 +8,9 @@ const WIDGET_TOKEN = 'eyJhbGciOiJIUzI1NiIsImlzcyI6InRpY2tldHNjbG91ZC5ydSIsInR5cC
 const EVENT_ID = '6af4659f219fe545aebce0fb';
 const API_URL = 'https://ticketscloud.com/v1/services/widget';
 const WIDGET_URL = `https://ticketscloud.com/v1/widgets/common?token=${WIDGET_TOKEN}&lang=ru&event=${EVENT_ID}&s=1`;
-// Слоты уведомлений: 10:00, 13:00, 16:00, 19:00, 22:00 МСК = по UTC:
-const SLOT_HOURS_UTC = [7, 10, 13, 16, 19];
+// Тихие часы (МСК): 04–05 и 07–09. В остальных часах пингуем по часовой стрелке,
+// проверки при этом идут каждые 5 минут (задаёт cron в workflow).
+const QUIET_HOURS_MSK = [4, 5, 7, 8, 9];
 const STATE_FILE = 'state.json';
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
@@ -18,7 +19,7 @@ if (!BOT_TOKEN) {
   process.exit(1);
 }
 
-const STATE_DEFAULT = { offset: null, notify_enabled: true, notified_date: null };
+const STATE_DEFAULT = { offset: null, notify_enabled: true, last_free: 0, last_notify_at: 0 };
 
 function loadState() {
   try {
@@ -127,9 +128,10 @@ const HELP = [
         await tg('sendMessage', { chat_id: CHAT_ID, text: '⏸ Уведомления остановлены. Возобновить: /go' });
       } else if (cmd === '/go') {
         state.notify_enabled = true;
-        state.notified_date = null;
+        state.last_free = 0;
+        state.last_notify_at = 0;
         dirty = true;
-        await tg('sendMessage', { chat_id: CHAT_ID, text: '▶️ Уведомления возобновлены. Проверяю танцпол в 10:00, 13:00, 16:00, 19:00 и 22:00 МСК.' });
+        await tg('sendMessage', { chat_id: CHAT_ID, text: '▶️ Уведомления возобновлены: пинг сразу при появлении билетов на танцпол и раз в час, пока доступны. Тихие часы: 04–06 и 07–10 МСК.' });
       } else {
         await tg('sendMessage', { chat_id: CHAT_ID, text: HELP });
       }
@@ -138,19 +140,24 @@ const HELP = [
     }
   }
 
-  // Регулярная проверка: 5 раз в день, не чаще одного уведомления в сутки
-  const hour = now.getUTCHours();
-  const minute = now.getUTCMinutes();
-  const today = now.toISOString().slice(0, 10);
-  if (SLOT_HOURS_UTC.includes(hour) && minute < 10 && state.notify_enabled && state.notified_date !== today) {
-    if (danceVacant(sets) > 0) {
-      await tg('sendMessage', { chat_id: CHAT_ID, text: fmtNotify(sets) });
-      state.notified_date = today;
-      dirty = true;
-      console.log('NOTIFIED: dance floor available');
-    } else {
-      console.log('slot check: dance floor empty');
-    }
+  // Уведомления: сразу при появлении или изменении количества билетов,
+  // дальше раз в час, пока доступны. В тихие часы факт просто фиксируем —
+  // ближайший разрешённый час напомнит о доступных билетах.
+  const mskHour = (now.getUTCHours() + 3) % 24;
+  const free = danceVacant(sets);
+  const lastFree = state.last_free || 0;
+  const lastNotify = state.last_notify_at || 0;
+  if (state.notify_enabled && free > 0 && !QUIET_HOURS_MSK.includes(mskHour) &&
+      (free !== lastFree || now.getTime() - lastNotify >= 55 * 60 * 1000)) {
+    await tg('sendMessage', { chat_id: CHAT_ID, text: fmtNotify(sets) });
+    state.last_free = free;
+    state.last_notify_at = now.getTime();
+    dirty = true;
+    console.log(`NOTIFIED: ${free} dance floor tickets`);
+  } else if (free !== lastFree) {
+    state.last_free = free;
+    dirty = true;
+    console.log(`dance floor: ${free} (без уведомления${QUIET_HOURS_MSK.includes(mskHour) ? ', тихий час' : ''})`);
   }
 
   // Ручной запуск из Actions — контрольный отчёт
