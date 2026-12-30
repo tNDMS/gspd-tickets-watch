@@ -1,0 +1,32 @@
+name: watch
+
+on:
+  schedule:
+    # Каждые 5 минут: обработка команд бота + слоты проверки 10/13/16/19/22 МСК
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node bot.js
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      - name: Commit state
+        run: |
+          git config user.name "gspd-watch-bot"
+          git config user.email "gspd-watch-bot@users.noreply.github.com"
+          git add state.json
+          git diff --cached --quiet || (git commit -m "state update" && git push)
