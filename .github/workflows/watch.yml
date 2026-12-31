@@ -2,12 +2,13 @@ name: watch
 
 on:
   schedule:
-    # Каждые 5 минут: обработка команд бота + слоты проверки 10/13/16/19/22 МСК
     - cron: '*/5 * * * *'
   workflow_dispatch:
+  repository_dispatch:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: watch
@@ -30,3 +31,10 @@ jobs:
           git config user.email "gspd-watch-bot@users.noreply.github.com"
           git add state.json
           git diff --cached --quiet || (git commit -m "state update" && git push)
+      - name: Keep the chain going
+        if: always()
+        run: |
+          sleep 240
+          gh api -X POST repos/tNDMS/gspd-tickets-watch/dispatches -F event_type=tick
+        env:
+          GH_TOKEN: ${{ github.token }}
